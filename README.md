@@ -1,78 +1,92 @@
-# MacBook automatic brightness for Omarchy
+# Adaptive brightness for Omarchy — local IIO/learning adaptation
 
-Automatic display brightness for Intel MacBooks running Omarchy. The plugin is
-self-contained and uses only the stock kernel's `acpi-als` IIO sensor together
-with Omarchy's standard `brightnessctl` command.
+Based on [huangzuo's MacBook plugin](https://github.com/huangzuo/macbook-auto-brightness-plugin),
+commit `bb3941c4de126a02f99f8a8268d2af56872726ad`. Local adaptations add general
+IIO sensor support and persistent, light-specific preference learning.
+GPL-2.0-only; see LICENSE. The plugin ID remains `hz.auto-brightness`.
 
-It does not install a systemd service, copy executables outside its checkout,
-modify kernel drivers, or require administrator privileges. Omarchy owns the
-complete lifecycle: enabling the plugin starts its singleton backend service;
-disabling or removing it stops the backend.
+## Using it
 
-## Requirements
+- **Left-click the sun icon:** open controls.
+- **Right-click:** toggle automatic brightness.
+- **Use normal brightness keys:** after you finish adjusting, the plugin
+  remembers that brightness for similar light conditions. Allow about 4–6
+  seconds for polling/settling. A six-second no-learning guard follows wake,
+  startup or sensor reconnection.
+- **Preference slider:** shift the whole curve brighter or dimmer.
+- **Reset learned preferences:** click twice in the panel while Auto is active.
 
-- An Intel MacBook exposing an IIO device named `acpi-als` with an
-  `in_illuminance_input` attribute.
-- `brightnessctl`, included with Omarchy.
+Learning is local to the light level, not just a global offset. Choosing 1% in
+darkness does not make the daytime curve 1%. Nearby light levels blend smoothly.
+The automatic floor is 1%, and learned settings survive restarts and reboots.
+Newer choices take precedence when preferences contradict one another.
 
-## Install
+See [LEARNING.md](LEARNING.md) for the source algorithm, exact adaptation,
+persistence format, safeguards, and limitations.
 
-Use Omarchy's plugin manager:
+## Hardware and dependencies
 
-```sh
-omarchy plugin add https://github.com/huangzuo/macbook-auto-brightness-plugin.git --enable
+- Omarchy 4.x / Quickshell on Hyprland; Python 3 standard library, Bash, awk,
+  brightnessctl and omarchy-hw-display (already installed on this machine).
+- IIO ambient light: either `in_illuminance_input` in lux (original MacBook
+  support), or `in_illuminance_raw` with `in_illuminance_scale` and optional
+  `in_illuminance_offset`. Conversion is `(raw + offset) * scale`.
+- Discovery uses channel files, not fixed device numbers or sensor names.
+- On this ASUS Zenbook S 14 UX5406SA the Intel ISH `als` device uses scale 0.001.
+- Only the internal backlight selected by Omarchy is controlled. Keyboard
+  lighting, external displays, night light, and keybindings remain untouched.
+
+No systemd unit, root privileges, new packages, or network calls. Omarchy owns
+the child process and stops it when automatic control or the plugin is disabled.
+
+## Local files
+
+Development: `~/dev/omarchy-auto-brightness`
+Installed: `~/.config/omarchy/plugins/hz.auto-brightness`
+Learned model: `~/.local/state/omarchy-auto-brightness/intel_backlight.json`
+
+Local branch: `local/iio-sensors`. Changes are intentionally uncommitted and
+visible in `git diff`; new files appear in `git status`. Do not overwrite the
+adaptation with a blind upstream update/reset. Review and test upstream changes
+before merging and deploying. The upstream installation command installs the
+original MacBook-only version, not this adaptation.
+
+```
+Panel.qml                    native widget and controls
+Service.qml                  lifecycle, idle/lock guards, status and reset IPC
+bin/auto-brightness           launcher (Python -B avoids hot-reload bytecode writes)
+bin/iio-sensor                sensor adapter and read-only probe
+lib/controller.py            control/learning event loop and hardware boundary
+lib/brightness_model.py      Gaussian-local curve, validation and persistence
+tests/                       fixture and mocked-process tests
 ```
 
-No separate setup step is required. The plugin starts tracking ambient light
-as soon as Omarchy enables it.
+## Diagnostics and disabling
 
-## Controls
+```sh
+omarchy-shell hz.auto-brightness-backend status
+bash ~/.config/omarchy/plugins/hz.auto-brightness/bin/iio-sensor
+omarchy plugin disable hz.auto-brightness
+```
 
-The bar widget displays measured lux, current brightness, and target
-brightness. Its panel can:
-
-- pause or enable automatic control;
-- resume after a manual brightness override;
-- select Dim, Balanced, or Bright preferences;
-- tune response speed and smoothing.
-
-Preferences are stored as settings on the widget's entry in
-`~/.config/omarchy/shell.json`. They are removed together with that entry when
-the plugin is removed.
-
-## Remove
-
-One command removes the UI, stops the singleton backend process, deletes its
-checkout, and clears its inline settings:
+Disabling leaves the display at its current brightness. Use normal brightness
+keys to choose a manual level. To remove the code and widget:
 
 ```sh
 omarchy plugin remove hz.auto-brightness
 ```
 
-## Architecture
+The learned model remains in user state unless you explicitly reset/remove it.
+Backups and local validation records are under
+`~/.local/state/omarchy-auto-brightness/`.
 
-```text
-Panel.qml                bar widget and controls
-Service.qml              singleton Quickshell service and settings owner
-bin/auto-brightness      child process for sensor sampling and brightness logic
-manifest.json            Omarchy plugin metadata and entry points
-```
-
-`Service.qml` owns the child process. Omarchy destroys the service when the
-plugin is disabled or removed, which terminates the child automatically. The
-backend reads JSON status lines from the child and shares live state with every
-bar instance, avoiding duplicate controllers on multi-monitor configurations.
-
-## Validate
+## Validation
 
 ```sh
 omarchy plugin validate .
-/usr/lib/qt6/bin/qmllint -I "$OMARCHY_PATH/shell" Panel.qml Service.qml
-bash -n bin/auto-brightness
+bash -n bin/auto-brightness bin/iio-sensor
+PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests -v
 ```
 
-The plugin uses the permanent third-party ID `hz.auto-brightness`; keep the
-directory name, manifest ID, QML `moduleName`, and service lookup aligned if it
-is ever renamed.
-
-The project is licensed under GPL-2.0-only.
+Tests never write real display brightness: temporary IIO fixtures, fake clocks,
+and mocked hardware commands cover learning, persistence and lifecycle.

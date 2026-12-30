@@ -15,9 +15,16 @@ Item {
   property int speed: 2
   property int smoothing: 5
   property bool manualOverride: false
-  property int lux: 0
-  property int brightness: 0
-  property int targetBrightness: 0
+  property real lux: 0
+  property real brightness: 0
+  property real targetBrightness: 0
+  property int learnedCount: 0
+  property string modelPath: ""
+  property string pausedReason: ""
+  readonly property var lockService: shell ? shell.serviceFor("omarchy.lock") : null
+  readonly property var idleService: shell ? shell.serviceFor("omarchy.idle") : null
+  readonly property bool sessionBlocked: !!((lockService && lockService.locked) ||
+    (idleService && idleService.idledThisCycle))
   property bool statusReady: false
   property string error: ""
   property bool settingsReady: false
@@ -63,16 +70,18 @@ Item {
     smoothing = nextSmoothing
     settingsReady = true
 
-    if (!automatic) {
+    if (!automatic || sessionBlocked) {
       restartTimer.stop()
       autoProcess.running = false
+      manualOverride = false
+      pausedReason = sessionBlocked ? "Session idle or locked" : ""
     } else if (tuningChanged || !autoProcess.running) {
       restart()
     }
   }
 
   function restart() {
-    if (!automatic || !settingsReady) return
+    if (!automatic || !settingsReady || sessionBlocked) return
     statusReady = false
     manualOverride = false
     error = ""
@@ -80,13 +89,25 @@ Item {
     restartTimer.restart()
   }
 
+  function resetLearning() {
+    if (autoProcess.running) autoProcess.write("reset\n")
+  }
+
   function applyState(raw) {
     try {
       var state = JSON.parse(String(raw || "{}"))
+      if (state.error) {
+        statusReady = false
+        error = String(state.error)
+        return
+      }
       lux = Number(state.lux || 0)
       brightness = Number(state.brightness || 0)
       targetBrightness = Number(state.target || 0)
       manualOverride = state.manualOverride === true
+      learnedCount = Number(state.learnedCount || 0)
+      modelPath = String(state.modelPath || "")
+      pausedReason = String(state.pausedReason || "")
       statusReady = true
       error = ""
     } catch (parseError) {
@@ -95,6 +116,7 @@ Item {
   }
 
   onShellChanged: if (shell) Qt.callLater(applySettings)
+  onSessionBlockedChanged: if (settingsReady) applySettings()
 
   Connections {
     target: root.shell
@@ -103,10 +125,10 @@ Item {
 
   Timer {
     id: restartTimer
-    interval: 100
+    interval: 1000
     repeat: false
     onTriggered: {
-      if (!root.automatic || !root.settingsReady) return
+      if (!root.automatic || !root.settingsReady || root.sessionBlocked) return
       autoProcess.command = [
         Qt.resolvedUrl("bin/auto-brightness").toString().replace(/^file:\/\//, ""),
         String(root.offsetPercent),
@@ -119,6 +141,7 @@ Item {
 
   Process {
     id: autoProcess
+    stdinEnabled: true
     stdout: SplitParser { onRead: function(line) { root.applyState(line) } }
     stderr: SplitParser {
       onRead: function(line) {
@@ -127,7 +150,7 @@ Item {
       }
     }
     onRunningChanged: {
-      if (!running && root.automatic && root.settingsReady && !restartTimer.running)
+      if (!running && root.automatic && root.settingsReady && !root.sessionBlocked && !restartTimer.running)
         restartTimer.restart()
     }
   }
@@ -142,6 +165,9 @@ Item {
         brightness: root.brightness,
         target: root.targetBrightness,
         manualOverride: root.manualOverride,
+        learnedCount: root.learnedCount,
+        modelPath: root.modelPath,
+        pausedReason: root.pausedReason,
         offset: root.offsetPercent,
         speed: root.speed,
         smoothing: root.smoothing,
@@ -151,5 +177,6 @@ Item {
     }
 
     function resume(): void { root.restart() }
+    function resetLearning(): void { root.resetLearning() }
   }
 }

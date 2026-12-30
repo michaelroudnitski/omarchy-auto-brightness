@@ -6,3 +6,5 @@
 *.symvers
 .*.cmd
 .module-common.o
+__pycache__/
+*.pyc

@@ -11,9 +11,11 @@ Panel {
   readonly property var backend: bar && bar.shell ? bar.shell.serviceFor(moduleName) : null
   readonly property bool autoEnabled: backend ? backend.automatic : false
   readonly property bool manualOverride: backend ? backend.manualOverride : false
-  readonly property int lux: backend ? backend.lux : 0
-  readonly property int brightness: backend ? backend.brightness : 0
-  readonly property int targetBrightness: backend ? backend.targetBrightness : 0
+  readonly property real lux: backend ? Number(backend.lux.toFixed(2)) : 0
+  readonly property real brightness: backend ? Number(backend.brightness.toFixed(2)) : 0
+  readonly property real targetBrightness: backend ? Number(backend.targetBrightness.toFixed(2)) : 0
+  readonly property int learnedCount: backend ? backend.learnedCount : 0
+  property bool resetConfirmed: false
   readonly property int offsetPercent: backend ? backend.offsetPercent : 0
   readonly property int speed: backend ? backend.speed : 2
   readonly property int smoothing: backend ? backend.smoothing : 5
@@ -23,10 +25,11 @@ Panel {
 
   readonly property string statusText: {
     if (!backend) return "STARTING AUTOMATIC CONTROL"
-    if (backend.error) return "SENSOR UNAVAILABLE"
-    if (!statusReady) return "CHECKING SENSOR"
     if (!autoEnabled) return "AUTOMATIC CONTROL PAUSED"
-    if (manualOverride) return "MANUAL OVERRIDE"
+    if (backend.error) return "CONTROL ERROR"
+    if (backend.pausedReason) return backend.pausedReason.toUpperCase()
+    if (!statusReady) return "CHECKING SENSOR"
+    if (manualOverride) return "LEARNING YOUR PREFERENCE"
     return "TRACKING AMBIENT LIGHT"
   }
 
@@ -61,10 +64,26 @@ Panel {
     else if (action === "speed") persistSetting("speed", value)
     else if (action === "smoothing") persistSetting("smoothing", value)
     else if (action === "resume") backend.restart()
+    else if (action === "reset") {
+      if (resetConfirmed) {
+        backend.resetLearning()
+        resetConfirmed = false
+        resetConfirmation.stop()
+      } else {
+        resetConfirmed = true
+        resetConfirmation.restart()
+      }
+    }
   }
 
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
+
+  Timer {
+    id: resetConfirmation
+    interval: 6000
+    onTriggered: root.resetConfirmed = false
+  }
 
   Process {
     id: persistProc
@@ -83,8 +102,10 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.autoEnabled ? "󰃠" : "󰃞"
+    text: "\uf042" // Font Awesome circle-half-stroke: ambient light sensor
     active: root.autoEnabled
+    useActiveColor: false
+    dimmed: !root.autoEnabled
     tooltipText: root.autoEnabled
       ? "Automatic brightness · " + root.brightness + "% · " + root.lux + " lux"
       : "Automatic brightness paused"
@@ -125,7 +146,7 @@ Panel {
 
           Text {
             id: heroIcon
-            text: root.autoEnabled ? "󰃠" : "󰃞"
+            text: "\uf042" // Match the ambient-sensor icon
             color: root.barForeground
             font.family: root.bar ? root.bar.fontFamily : Style.font.family
             font.pixelSize: Style.font.display
@@ -187,7 +208,7 @@ Panel {
         Toggle {
           width: parent.width
           label: "Automatic control"
-          description: "Adjust display brightness as the room lighting changes"
+          description: "Learns your brightness-key adjustments after a short pause"
           checked: root.autoEnabled
           enabled: root.backend !== null && !persistProc.running
           foreground: root.barForeground
@@ -195,15 +216,15 @@ Panel {
         }
 
         Button {
-          visible: root.manualOverride && root.autoEnabled
-          enabled: root.backend !== null
+          visible: root.learnedCount > 0
+          enabled: root.autoEnabled && root.statusReady && !root.backend.pausedReason
           width: parent.width
-          text: "Resume automatic control"
+          text: root.resetConfirmed ? "Click again to forget preferences" : "Reset learned preferences"
           iconText: "󰑐"
           foreground: root.barForeground
           fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
           bordered: true
-          onClicked: root.runAction("resume")
+          onClicked: root.runAction("reset")
         }
 
         PanelSeparator { foreground: root.barForeground }

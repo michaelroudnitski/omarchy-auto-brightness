@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# IIO ambient-light adapter. Sourced by auto-brightness, or executed for a
+# read-only probe. Supports processed lux and (raw + offset) * scale.
+# Copyright 2026. Distributed under the repository's GPL-2.0-only license.
+
+sensor_path=""
+sensor_source=""
+
+find_sensor() {
+  local device
+  sensor_path=""
+  sensor_source=""
+  for device in "${AUTO_BRIGHTNESS_IIO_ROOT:-/sys/bus/iio/devices}"/iio:device*; do
+    # Discover by channel, not device number or vendor-specific sensor name.
+    if [[ -r "$device/in_illuminance_input" ]]; then
+      sensor_path="$device/in_illuminance_input"
+      sensor_source="iio-input"
+    elif [[ -r "$device/in_illuminance_raw" && -r "$device/in_illuminance_scale" ]]; then
+      sensor_path="$device/in_illuminance_raw"
+      sensor_source="iio-raw"
+    else
+      continue
+    fi
+    return 0
+  done
+  return 1
+}
+
+read_lux() {
+  local value scale=1 offset=0 device="${sensor_path%/*}"
+  [[ -r "$sensor_path" ]] || return 1
+  value=$(<"$sensor_path") || return 1
+  if [[ "$sensor_source" == "iio-raw" ]]; then
+    [[ -r "$device/in_illuminance_scale" ]] || return 1
+    scale=$(<"$device/in_illuminance_scale") || return 1
+    if [[ -e "$device/in_illuminance_offset" ]]; then
+      [[ -r "$device/in_illuminance_offset" ]] || return 1
+      offset=$(<"$device/in_illuminance_offset") || return 1
+    fi
+  fi
+  LC_ALL=C awk -v value="$value" -v scale="$scale" -v offset="$offset" -v source="$sensor_source" '
+    BEGIN {
+      number = "^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$"
+      if (value !~ number || scale !~ number || offset !~ number || scale <= 0) exit 1
+      lux = (value + offset) * scale
+      # Reject invalid/overflowed readings rather than feeding them to Bash
+      # arithmetic or treating a sensor failure as a dark room.
+      if (!(lux >= 0 && lux <= 1000000000)) exit 1
+      printf "%.9g %s\n", lux, source
+    }'
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  set -uo pipefail
+  if ! find_sensor || ! read_lux; then
+    echo 'No readable IIO ambient-light sample available' >&2
+    exit 1
+  fi
+fi
