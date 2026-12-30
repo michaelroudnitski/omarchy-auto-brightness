@@ -32,7 +32,8 @@ persistence format, safeguards, and limitations.
   support), or `in_illuminance_raw` with `in_illuminance_scale` and optional
   `in_illuminance_offset`. Conversion is `(raw + offset) * scale`.
 - Discovery uses channel files, not fixed device numbers or sensor names.
-- On this ASUS Zenbook S 14 UX5406SA the Intel ISH `als` device uses scale 0.001.
+- Some Intel ISH `als` devices report a scale of 0.001, so raw readings need
+  converting; sensors that already expose lux need no conversion.
 - Only the internal backlight selected by Omarchy is controlled. Keyboard
   lighting, external displays, night light, and keybindings remain untouched.
 
@@ -43,13 +44,15 @@ the child process and stops it when automatic control or the plugin is disabled.
 
 Development: `~/dev/omarchy-auto-brightness`
 Installed: `~/.config/omarchy/plugins/hz.auto-brightness`
-Learned model: `~/.local/state/omarchy-auto-brightness/intel_backlight.json`
+Learned model: `~/.local/state/omarchy-auto-brightness/<backlight-device>.json`
+(one file per internal backlight device, e.g. the name in `/sys/class/backlight/`)
 
-Local branch: `local/iio-sensors`. Changes are intentionally uncommitted and
-visible in `git diff`; new files appear in `git status`. Do not overwrite the
-adaptation with a blind upstream update/reset. Review and test upstream changes
-before merging and deploying. The upstream installation command installs the
-original MacBook-only version, not this adaptation.
+This repo is the fork carrying the adaptation: `main` tracks
+`https://github.com/michaelroudnitski/omarchy-auto-brightness`, and the original
+plugin is kept as the `upstream` remote. Do not overwrite the adaptation with a
+blind upstream update/reset. Review and test upstream changes before merging and
+deploying. The upstream installation command installs the original MacBook-only
+version, not this adaptation.
 
 ```
 Panel.qml                    native widget and controls
